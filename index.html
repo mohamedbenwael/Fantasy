@@ -4136,6 +4136,46 @@ function ownDifficulty(f, view, opts){
   else d = (attackDiff() + defenceDiff()) / 2;
   return _clamp15(d);
 }
+// ===== تفاصيل مصدر رقم الصعوبة (للتشخيص) — نفس منطق ownDifficulty بس بيرجّع المكوّنات =====
+function ownDifficultyBreakdown(f, view){
+  const r1 = x => (x==null || !isFinite(x)) ? '—' : (Math.round(x*100)/100);
+  const s  = _leagueStrengthStats();
+  const ps = _leaguePerfStats();
+  const oppK = f.oppKey;
+  const fm = (oppK && state.teamForm) ? state.teamForm[oppK] : null;
+  const oppGp = (fm && fm.gp) || 0;
+  const w = _perfWeight(oppGp);
+  const fdrRep = _clamp15(f.fdr || 3);
+  const homeAdj = f.isHome ? -0.25 : 0.25;
+  const od = f.ownKey ? oddsForFixture(f.ownKey, f) : null;
+  const isDef = view==='defence';
+  // المصدر الخام عن الخصم
+  const rawStr = isDef ? (f.isHome ? f.oppAtkAway : f.oppAtkHome) : (f.isHome ? f.oppDefAway : f.oppDefHome);
+  const strStats = isDef ? (f.isHome ? s.atkA : s.atkH) : (f.isHome ? s.defA : s.defH);
+  let rep = _strDiff(rawStr, strStats); const repSrc = rep==null ? 'FDR' : 'قوة الفريق'; if(rep==null) rep = fdrRep;
+  const perfVal = oppK ? (isDef ? teamAtkScore(oppK) : teamDefWeakScore(oppK)) : null;
+  const perf = _perfDiff(perfVal, isDef ? ps.atk : ps.def, !isDef);
+  let d = (perf==null) ? rep : (rep*(1-w) + perf*w);
+  d += homeAdj;
+  const lam = od ? (isDef ? od.lamConcede : od.lamScore) : null;
+  const oddsD = od ? _lamToDiff(lam, !isDef) : null;
+  let final = d;
+  if(oddsD!=null) final = oddsD*OWNDIFF_ODDS_W + d*(1-OWNDIFF_ODDS_W);
+  final = _clamp15(final);
+  const xg  = oppK ? (isDef ? teamAvgXG(oppK) : teamAvgXGC(oppK)) : null;
+  const gpg = (fm && fm.gp>0) ? (isDef ? fm.gf/fm.gp : fm.ga/fm.gp) : null;
+  const lines = [
+    'الخصم: ' + (CLUB_TAG[oppK]||'؟') + ' · ' + (f.isHome?'أرض':'خارج') + ' · لعب ' + oppGp,
+    'FDR الرسمي: ' + r1(fdrRep),
+    (isDef?'أهداف الخصم/ماتش: ':'أهداف مستقبَلة للخصم/ماتش: ') + r1(gpg) + ' · xG: ' + r1(xg),
+    'أداء الموسم (مدموج ومنعّم): ' + r1(perfVal) + ' ← صعوبة ' + r1(perf) + ' (متوسط الدوري ' + r1(LEAGUE_AVG_GOALS) + ')',
+    'السمعة (' + repSrc + '): ' + r1(rep) + ' · وزن الأداء: ' + r1(w),
+    'بعد ميزة الأرض (' + (homeAdj>0?'+':'') + homeAdj + '): ' + r1(d),
+    od ? ('الأودز: λ=' + r1(lam) + ' ← صعوبة ' + r1(oddsD) + ' (وزن ' + OWNDIFF_ODDS_W + ')') : 'الأودز: غير متوفرة',
+    'النهائي: ' + r1(final)
+  ];
+  return lines;
+}
 // متوسط صعوبتنا لأقرب 3 مباريات لنادي (حسب المنظور) — لملخّصات تقييم الفريق
 function avgOwnDiffNext3(club, view){
   const fx = state.teamFixtures[club];
@@ -7205,6 +7245,9 @@ function renderPlayerProfile(){
     '<div class="track"><div class="fill" style="width:' + Math.min(100,p.ownership) + '%;"></div></div></div>' +
   '<div class="section-title"><h2>جدول المباريات القادمة</h2></div>' +
   '<div class="pp-fixtures">' + fixturesHtml + '</div>' +
+  (lookahead.length ? ('<details style="margin:8px 20px 0;font-size:11px;color:var(--muted);"><summary style="cursor:pointer;font-weight:800;">🔍 تفاصيل الصعوبة (' + (ppView==='defence'?'دفاعية':'هجومية') + ')</summary>' +
+    lookahead.slice(0,5).map(f=>'<div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);line-height:1.8;">' + ownDifficultyBreakdown(f, ppView).join('<br>') + '</div>').join('') +
+  '</details>') : '') +
   xpHtml +
   advHtml +
   '<div class="section-title"><h2>النتائج (كل الجولات)</h2></div>' +
