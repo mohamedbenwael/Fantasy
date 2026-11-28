@@ -3978,12 +3978,20 @@ function teamAvgXGC(clubKey){
 // من مهاجميه/لاعبي وسطه اللي لعبوا فعليًا. بيرجع null لو العينة صغيرة (بداية موسم).
 function teamAvgXG(clubKey){
   if(Object.prototype.hasOwnProperty.call(_teamXgCache, clubKey)) return _teamXgCache[clubKey];
-  const atk = (state.players||[]).filter(p=>p.club===clubKey && (p.pos==='MID'||p.pos==='FWD') && (p.minutes||0)>60 && (p.xG90||0)>0);
+  // xG الفريق الحقيقي/ماتش = مجموع (xG90 × دقايق/90) لكل لاعبين النادي ÷ عدد مباريات النادي.
+  // (النسخة القديمة كانت بتجمع xG90 لأعلى 5 لاعبين، وده بيضخّم الرقم لأن xG90 بيبقى عالي
+  //  عند اللي لعبوا دقايق قليلة، وبيتجمع مع بعض كأنهم كلهم في الملعب بنفس الوقت)
+  const fm = state.teamForm && state.teamForm[clubKey];
+  const gp = (fm && fm.gp) || 0;
   let val = null;
-  if(atk.length>=3){
-    // مجموع xG90 لأعلى 5 مساهمين هجوميًا ≈ الأهداف المتوقعة للفريق في الـ90 دقيقة
-    const top = atk.map(p=>p.xG90).sort((a,b)=>b-a).slice(0,5);
-    val = top.reduce((s,x)=>s+x,0);
+  if(gp>0){
+    let tot = 0, n = 0;
+    (state.players||[]).forEach(p=>{
+      if(p.club!==clubKey) return;
+      const mins = p.minutes||0, x = p.xG90||0;
+      if(mins>0 && x>0){ tot += x*mins/90; n++; }
+    });
+    if(n>=3) val = tot/gp;
   }
   _teamXgCache[clubKey] = val;
   return val;
