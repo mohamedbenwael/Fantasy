@@ -4855,6 +4855,7 @@ function inFormRanking(limit){
 // بديل في نفس المركز داخل الميزانية (البنك + سعر البيع) وبيحترم حد 3 لاعبين لكل نادي، ونرتب
 // بمكسب النقط المتوقع على المدى. ده أشمل بكتير من الطريقة القديمة اللي كانت بتشترط "سببين".
 function bestTransferSuggestions(horizon){
+  _sellEval = {};
   const N = horizon || 5;
   const owned = new Set(state.mySquadIds.map(e=>e.id));
   // 🎯 قيمة الانتقال = ٦٠٪ إسقاط ٥ جولات + ٤٠٪ الماتش الجاي (مضروب في N عشان يبقى على نفس المقياس).
@@ -4905,6 +4906,7 @@ function bestTransferSuggestions(horizon){
     const budget = (state.bank||0) + sellP.price;
     const list = byPos[sellP.pos] || [];
     let bestBuy = null, bestGain = 0;
+    const alts = [];   // أفضل ٤ بدائل (بترتيب المكسب) — عشان لو أفضل بديل اتاخد في اقتراح تاني نجرّب اللي بعده
     for(let i=0;i<list.length;i++){
       const b = list[i];
       if(b.price > budget) continue;
@@ -4914,8 +4916,10 @@ function bestTransferSuggestions(horizon){
       if(!flagged && !doubtful && predictedPoints(b) < sellNext - 0.6) continue;
       const gain = b._proj - sellProj;
       if(gain > bestGain){ bestGain = gain; bestBuy = b; }
+      if(gain > 0 && alts.length < 4) alts.push({ buyP:b, gain });   // list مرتبة بالتوقع نزولًا فالأوائل هم الأعلى
     }
-    if(!bestBuy) return;
+    if(!bestBuy){ _sellEval[sellP.id] = { note:'مفيش بديل في نفس المركز بيحقق مكسب داخل ميزانيتك وحد ٣ لاعبين للنادي' }; return; }
+    alts.sort((a,b)=>b.gain-a.gain);
 
     // 🎯 الأولوية مش مجرد مكسب النقط — لأن ترقية احتياطي رخيّص برن سهل ممكن يطلّع رقم كبير
     // وهو مش مؤثر في نقطك الحقيقي. فبنرتّب طبقات: إصابة/إيقاف (لازم يتشال فورًا) → مشكوك →
@@ -4936,22 +4940,48 @@ function bestTransferSuggestions(horizon){
     const sideWeak = (sellP.pos==='GK'||sellP.pos==='DEF') ? _weakDef.has(sellP.club) : _weakAtk.has(sellP.club);
     const slumpGain = (sideWeak || _weakTable.has(sellP.club)) ? 3 : 4;
     const worth = flagged || doubtful || (isStarter ? bestGain >= (slump ? slumpGain : (strongSeller ? 7 : 5)) : bestGain >= 6);
+    const need = flagged||doubtful ? 0 : (isStarter ? (slump ? slumpGain : (strongSeller ? 7 : 5)) : 6);
+    _sellEval[sellP.id] = { isStarter, ra, slump, need, gain:bestGain, buy:bestBuy.name, worth, flagged, doubtful };
     if(!worth) return;
     if(slump && bestGain < (strongSeller ? 7 : 5)) reason = (slumpGain===3) ? 'فورم ضعيف + فريقه ضعيف' : 'فورم ضعيف';
 
-    suggestions.push({ sellP, buyP: bestBuy, diff: Math.round(bestGain*10)/10, horizon: N, priority, reason, urgent });
+    suggestions.push({ sellP, buyP: bestBuy, alts, diff: Math.round(bestGain*10)/10, horizon: N, priority, reason, urgent });
   });
 
   // ترتيب بالأولوية (مش المكسب الخام)، ونتفادى ترشيح نفس لاعب بيع/شراء أكتر من مرة
   suggestions.sort((a,b)=> b.priority - a.priority);
   const usedBuy = new Set(), usedSell = new Set(), out = [];
   for(const s of suggestions){
-    if(usedBuy.has(s.buyP.id) || usedSell.has(s.sellP.id)) continue;
+    if(usedSell.has(s.sellP.id)) continue;
+    // لو أفضل بديل اتاخد في اقتراح أعلى أولوية، بنجرّب ثاني/ثالث أحسن بديل (بشرط يفضل المكسب فوق الحد المطلوب)
+    const ev = _sellEval[s.sellP.id] || {};
+    const pick = (s.alts && s.alts.length ? s.alts : [{ buyP:s.buyP, gain:s.diff }])
+      .find(a => !usedBuy.has(a.buyP.id) && a.gain >= (ev.need||0));
+    if(!pick){ if(_sellEval[s.sellP.id]) _sellEval[s.sellP.id].note = 'كل البدائل الكويسة اتاخدت في اقتراحات تانية'; continue; }
+    s.buyP = pick.buyP; s.diff = Math.round(pick.gain*10)/10;
     usedBuy.add(s.buyP.id); usedSell.add(s.sellP.id);
+    if(_sellEval[s.sellP.id]) _sellEval[s.sellP.id].picked = true;
     out.push(s);
     if(out.length >= 3) break;
   }
+  suggestions.forEach(x=>{ const e=_sellEval[x.sellP.id]; if(e && !e.picked && !e.note) e.note = 'اتحجب لأن فيه ٣ اقتراحات أعلى أولوية منه'; });
   return out;
+}
+
+// تشخيص: ليه لاعب معيّن مش مقترح بيعه (بيتملا كل ما bestTransferSuggestions تتنده)
+var _sellEval = {};
+function sellDiagnosis(p){
+  try{ _sellEval = {}; bestTransferSuggestions(5); }catch(e){ return null; }
+  const e = _sellEval[p.id];
+  if(!e) return null;
+  const f = x => (x==null||!isFinite(x)) ? '—' : (Math.round(x*10)/10);
+  const L = [];
+  L.push('مركزه في التشكيلة: ' + (e.isStarter ? 'أساسي' : (e.flagged||e.doubtful ? 'حالته مشكوك/مصاب' : 'احتياطي')));
+  if(e.ra!=null) L.push('متوسط نقطه آخر ٥ جولات: ' + f(e.ra) + (e.slump ? ' (فورم ضعيف ✓)' : ''));
+  if(e.buy) L.push('أفضل بديل: ' + e.buy + ' · مكسب ' + f(e.gain) + ' نقطة على ٥ جولات');
+  if(e.need!=null) L.push('المكسب المطلوب عشان يتقترح بيعه: ' + f(e.need) + (e.worth ? ' ← متحقق ✓' : ' ← مش متحقق ✗'));
+  L.push(e.picked ? 'النتيجة: متقترح بيعه ✓' : ('النتيجة: مش ظاهر — ' + (e.note || (e.worth ? 'سبب غير معروف' : 'المكسب أقل من المطلوب'))));
+  return L;
 }
 
 // نصايح البيع: لو لاعب غالي ومتوقع يجيب نقط قليلة هيرشحلك تبيعه فوراً
@@ -7282,6 +7312,10 @@ function renderPlayerProfile(){
   (lookahead.length ? ('<details style="margin:8px 20px 0;font-size:11px;color:var(--muted);"><summary style="cursor:pointer;font-weight:800;">🔍 تفاصيل الصعوبة (' + (ppView==='defence'?'دفاعية':'هجومية') + ')</summary>' +
     lookahead.slice(0,5).map(f=>'<div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);line-height:1.8;">' + ownDifficultyBreakdown(f, ppView).join('<br>') + '</div>').join('') +
   '</details>') : '') +
+  ((state.mySquadIds||[]).some(e=>e.id===p.id) ? (function(){
+    const d = sellDiagnosis(p);
+    return d ? ('<details style="margin:8px 20px 0;font-size:11px;color:var(--muted);"><summary style="cursor:pointer;font-weight:800;">🔍 ليه مش مقترح بيعه؟</summary><div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);line-height:1.8;">' + d.map(escapeHtml).join('<br>') + '</div></details>') : '';
+  })() : '') +
   xpHtml +
   advHtml +
   '<div class="section-title"><h2>النتائج (كل الجولات)</h2></div>' +
