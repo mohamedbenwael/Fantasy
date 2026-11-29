@@ -4974,7 +4974,7 @@ function sellDiagnosis(p){
   try{ _sellEval = {}; bestTransferSuggestions(5); }catch(e){ return null; }
   const e = _sellEval[p.id];
   if(!e) return null;
-  const f = x => (x==null||!isFinite(x)) ? '—' : (Math.round(x*10)/10);
+  const f = x => (x==null||!isFinite(x)) ? '—' : (Math.round(x*100)/100);
   const L = [];
   L.push('مركزه في التشكيلة: ' + (e.isStarter ? 'أساسي' : (e.flagged||e.doubtful ? 'حالته مشكوك/مصاب' : 'احتياطي')));
   if(e.ra!=null) L.push('متوسط نقطه آخر ٥ جولات: ' + f(e.ra) + (e.slump ? ' (فورم ضعيف ✓)' : ''));
@@ -4982,6 +4982,31 @@ function sellDiagnosis(p){
   if(e.need!=null) L.push('المكسب المطلوب عشان يتقترح بيعه: ' + f(e.need) + (e.worth ? ' ← متحقق ✓' : ' ← مش متحقق ✗'));
   L.push(e.picked ? 'النتيجة: متقترح بيعه ✓' : ('النتيجة: مش ظاهر — ' + (e.note || (e.worth ? 'سبب غير معروف' : 'المكسب أقل من المطلوب'))));
   return L;
+}
+
+// تشخيص الشراء: لو اللاعب ده غير مملوك، ليه مش بديل مقترح لأي لاعب من نفس مركزه في تشكيلتك؟
+function buyDiagnosis(b){
+  try{
+    const f = x => (x==null||!isFinite(x)) ? '—' : (Math.round(x*100)/100);
+    const L = [];
+    if(availabilityMultiplier(b) <= 0){ return ['اللاعب ده مصاب/موقوف/مش متاح، فمش بيتقترح للشراء']; }
+    const tScore = q => 0.6*projectedPointsHorizon(q, 5).total + 0.4*predictedPoints(q)*5;
+    const bs = tScore(b);
+    L.push('تقييمه (٦٠٪ ٥ جولات + ٤٠٪ الجولة الجاية): ' + f(bs) + ' · توقع الجولة الجاية: ' + f(predictedPoints(b)));
+    squad().filter(q=>q.pos===b.pos && q.id!==b.id).forEach(q=>{
+      const budget = (state.bank||0) + q.price;
+      const gain = bs - tScore(q);
+      const flagged = (q.status==='i'||q.status==='s'||q.status==='u'||q.status==='n'||availabilityMultiplier(q)<=0);
+      const doubtful = (q.status==='d');
+      let why = null;
+      if(b.price > budget) why = 'غالي: £' + f(b.price) + 'م وميزانيتك £' + f(budget) + 'م';
+      else if(b.club !== q.club && clubCountInSquad(b.club, q.id) >= MAX_PER_CLUB) why = 'عندك ٣ لاعبين من ناديه';
+      else if(!flagged && !doubtful && predictedPoints(b) < predictedPoints(q) - 0.6) why = 'أضعف من ' + q.name + ' في الجولة الجاية (' + f(predictedPoints(b)) + ' مقابل ' + f(predictedPoints(q)) + ')';
+      else if(gain <= 0) why = 'تقييمه أقل (' + f(gain) + ')';
+      L.push('بدل ' + q.name + ': ' + (why ? ('✗ ' + why) : ('✓ مكسب ' + f(gain))));
+    });
+    return L;
+  }catch(e){ return null; }
 }
 
 // نصايح البيع: لو لاعب غالي ومتوقع يجيب نقط قليلة هيرشحلك تبيعه فوراً
@@ -7312,6 +7337,10 @@ function renderPlayerProfile(){
   (lookahead.length ? ('<details style="margin:8px 20px 0;font-size:11px;color:var(--muted);"><summary style="cursor:pointer;font-weight:800;">🔍 تفاصيل الصعوبة (' + (ppView==='defence'?'دفاعية':'هجومية') + ')</summary>' +
     lookahead.slice(0,5).map(f=>'<div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);line-height:1.8;">' + ownDifficultyBreakdown(f, ppView).join('<br>') + '</div>').join('') +
   '</details>') : '') +
+  (!(state.mySquadIds||[]).some(e=>e.id===p.id) ? (function(){
+    const d = buyDiagnosis(p);
+    return d ? ('<details style="margin:8px 20px 0;font-size:11px;color:var(--muted);"><summary style="cursor:pointer;font-weight:800;">🔍 ليه مش بديل مقترح؟</summary><div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);line-height:1.8;">' + d.map(escapeHtml).join('<br>') + '</div></details>') : '';
+  })() : '') +
   ((state.mySquadIds||[]).some(e=>e.id===p.id) ? (function(){
     const d = sellDiagnosis(p);
     return d ? ('<details style="margin:8px 20px 0;font-size:11px;color:var(--muted);"><summary style="cursor:pointer;font-weight:800;">🔍 ليه مش مقترح بيعه؟</summary><div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);line-height:1.8;">' + d.map(escapeHtml).join('<br>') + '</div></details>') : '';
