@@ -4873,6 +4873,27 @@ function bestTransferSuggestions(horizon){
     byPos[k].sort((a,b)=>b._proj - a._proj);
   });
 
+  // 📉 قاعدة "فورم ضعيف": لاعب أساسي نقطه آخر ٥ جولات ≤ 2.5 للجولة → حد المكسب المطلوب للبيع ينزل.
+  // الفورم هو الشرط الأساسي (الفريق الوحش ممكن هجومه/دفاعه كويس واللاعب نفسه كويس، فترتيب الجدول
+  // مش شرط). سياق الفريق بس بيحدد قد إيه ننزل الحد: لو الجانب الخاص بمركزه ضعيف (هجوم الفريق للهجوم،
+  // دفاعه للمدافع/الحارس) أو الفريق في آخر ٥ → ٣ نقط؛ غير كده → ٤ نقط.
+  // (بنستخدم متوسط النقط كمؤشر لغياب المساهمة لأن التاريخ المتاح نقط بس، مش أهداف/أسيستات)
+  const _weakTable = new Set(), _weakAtk = new Set(), _weakDef = new Set();
+  try{
+    const rows = computeStandings();
+    const n = rows.length;
+    if(n>=10){
+      rows.forEach(r=>{ if(r.pos > n-5) _weakTable.add(r.club); });
+      rows.slice().sort((a,b)=>a.GF-b.GF).slice(0,5).forEach(r=>_weakAtk.add(r.club));   // أضعف ٥ هجومًا
+      rows.slice().sort((a,b)=>b.GA-a.GA).slice(0,5).forEach(r=>_weakDef.add(r.club));   // أضعف ٥ دفاعًا
+    }
+  }catch(e){}
+  const _recentAvg = p => {
+    const h = (p.history||[]).slice().sort((a,b)=>a.gw-b.gw).slice(-5);
+    if(h.length < 3) return null;
+    return h.reduce((t,x)=>t+(x.pts||0),0)/h.length;
+  };
+
   const suggestions = [];
   squad().forEach(sellP=>{
     const sellProj = tScore(sellP);
@@ -4910,8 +4931,13 @@ function bestTransferSuggestions(horizon){
     // 🔧 رفعنا الحد: مكسب 2.5 نقطة على 5 جولات (نص نقطة/جولة) ده ضوضاء مش سبب لبيع لاعب شغال كويس.
     // لو اللاعب نفسه متوسطه الفعلي ≥ 5 نقط بنطلب مكسب أكبر (≥ 7) قبل ما نقترح بيعه.
     const strongSeller = (sellP.pointsPerGame||0) >= 5;
-    const worth = flagged || doubtful || (isStarter ? bestGain >= (strongSeller ? 7 : 5) : bestGain >= 6);
+    const ra = _recentAvg(sellP);
+    const slump = isStarter && !flagged && !doubtful && ra!=null && ra <= 2.5;
+    const sideWeak = (sellP.pos==='GK'||sellP.pos==='DEF') ? _weakDef.has(sellP.club) : _weakAtk.has(sellP.club);
+    const slumpGain = (sideWeak || _weakTable.has(sellP.club)) ? 3 : 4;
+    const worth = flagged || doubtful || (isStarter ? bestGain >= (slump ? slumpGain : (strongSeller ? 7 : 5)) : bestGain >= 6);
     if(!worth) return;
+    if(slump && bestGain < (strongSeller ? 7 : 5)) reason = (slumpGain===3) ? 'فورم ضعيف + فريقه ضعيف' : 'فورم ضعيف';
 
     suggestions.push({ sellP, buyP: bestBuy, diff: Math.round(bestGain*10)/10, horizon: N, priority, reason, urgent });
   });
